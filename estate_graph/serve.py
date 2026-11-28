@@ -252,6 +252,7 @@ def render_index(
         f'<h2>Available Witness Pages (<span id="views-count">{len(views)}</span>)</h2>'
         f"{views_html}"
         '<div class="quick-actions">'
+        '<a class="btn-primary" href="/globe">Open 3D Global View (F500 Demo)</a>'
         '<a class="btn-primary" href="/explorer">Open Interactive WebGL Explorer</a>'
         '<button type="button" class="btn-secondary" id="btn-demo">Run Demo Estate Scan</button>'
         '<button type="button" class="btn-secondary" id="btn-host">Run Container Host Scan</button>'
@@ -1539,6 +1540,14 @@ def make_handler(
     dest_state_store = DestinationStateStore(root.parent / "destination_state.json")
     enforce_auth = _resolve_require_auth(require_auth)
     auth_mgr = auth_manager or ManifestAuthManager()
+    globe_state: dict = {"estate": None}
+
+    def _get_globe_estate():
+        if globe_state["estate"] is None:
+            from .globe import generate_estate
+
+            globe_state["estate"] = generate_estate(preset="f500", seed=42)
+        return globe_state["estate"]
 
     class WitnessHandler(BaseHTTPRequestHandler):
         def _send(
@@ -1699,6 +1708,115 @@ def make_handler(
                     HTTPStatus.OK,
                     "text/html; charset=utf-8",
                     render_explorer_html(api_base="/api/explorer").encode("utf-8"),
+                )
+                return
+            if path == "/globe":
+                from .globe import render_globe_html
+
+                self._send(
+                    HTTPStatus.OK,
+                    "text/html; charset=utf-8",
+                    render_globe_html().encode("utf-8"),
+                )
+                return
+            if path == "/api/globe":
+                from .globe import PRESETS, build_globe_summary
+
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "presets": PRESETS,
+                        "globe": build_globe_summary(_get_globe_estate()),
+                    },
+                )
+                return
+            if path.startswith("/api/globe/site/"):
+                from .globe import (
+                    build_rack_detail,
+                    build_site_buildings_detail,
+                    build_site_detail,
+                )
+
+                qs = parse_qs(parsed_url.query)
+                tail = path[len("/api/globe/site/") :].strip("/")
+                parts = [p for p in tail.split("/") if p]
+                estate = _get_globe_estate()
+                try:
+                    if len(parts) == 1:
+                        bu = (qs.get("bu") or [None])[0] or None
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {
+                                "ok": True,
+                                "detail": build_site_detail(
+                                    estate, parts[0], business_unit=bu
+                                ),
+                            },
+                        )
+                        return
+                    if len(parts) == 2 and parts[1] == "buildings":
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {
+                                "ok": True,
+                                "campus": build_site_buildings_detail(estate, parts[0]),
+                            },
+                        )
+                        return
+                    if len(parts) == 5 and parts[1] == "building" and parts[3] == "rack":
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {
+                                "ok": True,
+                                "rack": build_rack_detail(
+                                    estate, parts[0], parts[2], parts[4]
+                                ),
+                            },
+                        )
+                        return
+                except KeyError as exc:
+                    self._send_json(
+                        HTTPStatus.NOT_FOUND, {"ok": False, "error": str(exc)}
+                    )
+                    return
+                self._send_json(
+                    HTTPStatus.NOT_FOUND, {"ok": False, "error": "unknown globe route"}
+                )
+                return
+            if path in (
+                "/api/globe/export/graph.json",
+                "/api/globe/export/declared.json",
+                "/api/globe/export/day2_graph.json",
+            ):
+                from .globe import build_day2_graph, export_for_manifest
+
+                qs = parse_qs(parsed_url.query)
+                site_id = (qs.get("site") or [None])[0] or None
+                estate = _get_globe_estate()
+                try:
+                    if path.endswith("day2_graph.json"):
+                        payload_obj = build_day2_graph(estate)
+                        fname = f"{payload_obj['graph_id']}.day2.graph.json"
+                    else:
+                        g_exp, d_exp = export_for_manifest(estate, site_id=site_id)
+                        if path.endswith("graph.json"):
+                            payload_obj = g_exp
+                            fname = f"{g_exp['graph_id']}.graph.json"
+                        else:
+                            payload_obj = d_exp
+                            fname = f"{g_exp['graph_id']}.declared_model.json"
+                except KeyError as exc:
+                    self._send_json(
+                        HTTPStatus.NOT_FOUND, {"ok": False, "error": str(exc)}
+                    )
+                    return
+                self._send_json(
+                    HTTPStatus.OK,
+                    payload_obj,
+                    extra_headers=[
+                        ("Content-Disposition", f'attachment; filename="{fname}"')
+                    ],
                 )
                 return
             if path == "/api/explorer/demo":
@@ -1982,6 +2100,43 @@ def make_handler(
                             {"ok": False, "error": f"{type(exc).__name__}: {exc}"},
                         )
                         return
+                elif path == "/api/globe/generate":
+                    from .globe import build_globe_summary, generate_estate
+
+                    preset = str(body.get("preset") or "f500")
+                    seed = int(body.get("seed") if body.get("seed") is not None else 42)
+                    scenarios = body.get("scenarios")
+                    globe_state["estate"] = generate_estate(
+                        preset=preset,
+                        seed=seed,
+                        scenarios=scenarios if isinstance(scenarios, dict) else None,
+                    )
+                    res = {
+                        "ok": True,
+                        "globe": build_globe_summary(globe_state["estate"]),
+                    }
+                elif path == "/api/globe/publish":
+                    from .globe import export_for_manifest
+
+                    estate = _get_globe_estate()
+                    site_id = body.get("site_id") or None
+                    g_dict, d_dict = export_for_manifest(estate, site_id=site_id)
+                    graph_obj = DependencyGraph.from_dict(g_dict)
+                    priv_path, _pub_path = _ensure_keys(kdir)
+                    envelope = sign_graph(
+                        graph_obj,
+                        load_private_key(priv_path),
+                        ttl_seconds=DEFAULT_TTL_SECONDS,
+                    )
+                    stem = _safe_html_name(graph_obj.graph_id, "f500_enterprise")[:-5]
+                    _save_scan_envelope(root, f"{stem}.html", envelope, declared_json=d_dict)
+                    res = {
+                        "ok": True,
+                        "stem": stem,
+                        "nodes": len(graph_obj.nodes),
+                        "edges": len(graph_obj.edges),
+                        "explore_url": f"/explorer?envelope={quote(stem)}",
+                    }
                 elif path == "/api/scan/estate":
                     res = _run_estate_scan(body, root, kdir)
                 elif path == "/api/scan/host":

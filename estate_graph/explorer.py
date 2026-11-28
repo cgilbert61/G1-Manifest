@@ -1129,6 +1129,7 @@ def render_explorer_html(
         f'<code id="proof-env-id">{html.escape(banner_env)}</code>'
         "</div></div>"
         '<div class="top-actions">'
+        '<a class="btn-secondary" href="/globe">3D Global View</a>'
         '<a class="btn-secondary" href="/">Dashboard</a>'
         '<button type="button" class="btn-secondary" id="btn-fit">Fit View</button>'
         '<button type="button" class="btn-secondary" id="btn-theme-toggle">Dark</button>'
