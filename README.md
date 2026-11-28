@@ -101,6 +101,34 @@ Every containment and shielding system lives or dies on one question: *what does
   <img src="docs/assets/screenshots/08-webgl-explorer-dark-findings.png" alt="G1-Manifest Interactive WebGL Explorer in Dark Mode showing Findings-First View" width="100%" />
 </p>
 
+### 9. 3D Global Estate View — Fortune 500 Demo (`/globe`)
+> Explore a multi-region, multi-cloud 15,000-node Fortune 500 estate across 20 real-world sites with animated WAN arcs, live drift scenarios (2 a.m. exfil, shadow AI, failover drift, stale links), and one-click **Sign & Open in WebGL** to verify any site inside `/explorer`.
+
+<p align="center">
+  <img src="docs/assets/screenshots/09-global-3d-globe.png" alt="G1-Manifest 3D Global Estate View with 20 Global Sites and Animated WAN Arcs" width="100%" />
+</p>
+
+### 10. Campus Building Elevation Cutaway (Numbered Clickable Racks)
+> Click any site on the 3D Globe to enter its architectural Building Elevation view — showing Towers, Data Halls, or Cloud AZs with rooftop status beacons, underground dark-fiber conduits, and numbered mini-racks (`R01`–`R08`) colored by finding severity.
+
+<p align="center">
+  <img src="docs/assets/screenshots/10-building-elevation.png" alt="G1-Manifest Campus Building Elevation Cutaway with Numbered Mini-Racks" width="100%" />
+</p>
+
+### 11. Labeled Datacenter Rack Grid Floorplan
+> Click any building to inspect its top-down raised-floor Datacenter Rack Grid — featuring **CRAC-01/02 Cooling Units**, **MDF Fiber**, **PDU-A/B Power**, **Hot Aisles**, **Cold Aisle Containment (`68°F`)**, and labeled **Row-A / Row-B** 42U cabinets with live U-utilization bars.
+
+<p align="center">
+  <img src="docs/assets/screenshots/11-datacenter-rack-grid.png" alt="G1-Manifest Labeled Datacenter Rack Grid Floorplan" width="100%" />
+</p>
+
+### 12. 42U Rack Cabinet Elevation & 2U Server Component Cutaway
+> Click any cabinet to open its dark-steel 42U front-panel elevation (twin 100GbE ToR Leaf Switches + 2U server chassis with pulsing red LEDs on findings) alongside an interactive **2U Server Component Cutaway** (Dual PSUs, Dual CPUs, 512 GB DDR5 ECC RAM, NVMe bays, Dual 25GbE NICs, hosted workloads, and clickable peer jumps).
+
+<p align="center">
+  <img src="docs/assets/screenshots/12-rack-42u-components.png" alt="G1-Manifest 42U Rack Elevation and 2U Server Component Cutaway" width="100%" />
+</p>
+
 ---
 
 ## Interactive WebGL Explorer (`/explorer` & `g1-manifest explore`)
