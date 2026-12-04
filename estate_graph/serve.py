@@ -328,11 +328,11 @@ def render_index(
         "<code>scan-host</code>) or a signed DSSE <code>envelope.json</code> + "
         "<code>public.pem</code> to verify and publish it as an HTML witness page.</p>"
         '<form id="form-render" class="form">'
-        '<label>Artifact JSON (<code>graph.json</code> or <code>envelope.json</code>) *'
+        '<label><span>Artifact JSON (<code>graph.json</code> or <code>envelope.json</code>) *</span>'
         '<input type="file" id="r-artifact" accept=".json" required></label>'
-        '<label>Public Key PEM (required for envelopes; optional to use server key)'
+        '<label><span>Public Key PEM (required for envelopes; optional to use server key)</span>'
         '<input type="file" id="r-pub" accept=".pem,.pub,.txt"></label>'
-        '<label>Declared Model JSON (optional, adds reconcile findings)'
+        '<label><span>Declared Model JSON (optional, adds reconcile findings)</span>'
         '<input type="file" id="r-declared" accept=".json"></label>'
         '<div class="row">'
         '<label>View Name<input type="text" id="r-name" value="uploaded_view" placeholder="uploaded_view"></label>'
@@ -350,13 +350,13 @@ def render_index(
         "(AWS VPC Flow Logs, Cilium Hubble JSONL, OpenLineage JSON), reconcile "
         "evidence against declarations, sign a DSSE envelope, and render a witness page.</p>"
         '<form id="form-estate" class="form">'
-        '<label>Declared Model JSON (<code>declared_model.json</code>) *'
+        '<label><span>Declared Model JSON (<code>declared_model.json</code>) *</span>'
         '<input type="file" id="e-declared" accept=".json" required></label>'
-        '<label>AWS VPC Flow Logs (<code>.txt</code> / <code>.log</code>, optional)'
+        '<label><span>AWS VPC Flow Logs (<code>.txt</code> / <code>.log</code>, optional)</span>'
         '<input type="file" id="e-flowlogs" accept=".txt,.log" multiple></label>'
-        '<label>Cilium Hubble JSONL (<code>.jsonl</code>, optional)'
+        '<label><span>Cilium Hubble JSONL (<code>.jsonl</code>, optional)</span>'
         '<input type="file" id="e-hubble" accept=".jsonl,.json,.log" multiple></label>'
-        '<label>OpenLineage JSON (<code>.json</code>, optional)'
+        '<label><span>OpenLineage JSON (<code>.json</code>, optional)</span>'
         '<input type="file" id="e-lineage" accept=".json" multiple></label>'
         '<div class="row">'
         '<label>View Name<input type="text" id="e-name" value="estate_view" placeholder="estate_view"></label>'
