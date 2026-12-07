@@ -371,6 +371,13 @@ def render_html(
         status = verification.get("status", "unsigned")
         css_class, text = _BADGES.get(status, _BADGES["unsigned"])
         text = text.replace("{keyid}", str(verification.get("keyid") or "—"))
+        sig_basis = verification.get("signature_basis") or (
+            "dual-verified" if getattr(graph, "signing_profile", "") == "dual:ed25519+ml-dsa-65" else ""
+        )
+        if status == "verified" and sig_basis:
+            text = f"{text} · {sig_basis}"
+            if sig_basis == "dual-verified":
+                text = f"{text} (Ed25519 + ML-DSA-65 FIPS 204)"
         parts.append(f'<div class="badge {css_class}">{html.escape(text)}</div>')
         detail = verification.get("detail")
         if detail:

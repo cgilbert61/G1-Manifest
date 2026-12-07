@@ -239,7 +239,7 @@ def render_index(
         "</div></div>"
         f'<div class="op-bar">{op_controls}</div>'
         "</div>"
-        "<p>Learned, signed, expiring dependency graphs · evidence over declaration</p>"
+        "<p>Learned, dual-signed (Ed25519 + ML-DSA-65 FIPS 204), expiring dependency graphs · evidence over declaration</p>"
         '<div class="key-bar">'
         f'<span>Signing key: <code id="keyid">{html.escape(keyid)}</code></span>'
         '<a class="btn-link" href="/api/keys/public.pem" download="public.pem">Download public.pem</a>'
@@ -363,7 +363,7 @@ def render_index(
         '<label>TTL (seconds)<input type="number" id="e-ttl" value="86400" min="60"></label>'
         "</div>"
         '<label class="check"><input type="checkbox" id="e-sign" checked> '
-        "Sign with server Ed25519 key and verify (VERIFIED badge)</label>"
+        "Dual-sign with server Ed25519 + ML-DSA-65 (FIPS 204) keys and verify (VERIFIED badge)</label>"
         '<button type="submit" class="btn-primary">Run Estate Scan</button>'
         "</form>"
         '<div id="estate-status" class="status-box" hidden></div>'
@@ -473,14 +473,29 @@ def _run_estate_scan(body: dict, views_dir: Path, keys_dir: Path) -> dict:
 
     should_sign = bool(body.get("sign", True))
     if should_sign:
+        from .sign import load_mldsa65_private_key, load_mldsa65_public_key
+        from .verify import verify_envelope_with_policy
+
         priv_path, pub_path = _ensure_keys(keys_dir)
-        envelope = sign_graph(graph, load_private_key(priv_path), ttl_seconds=ttl)
+        pq_priv_path = priv_path.parent / "mldsa65_private.key"
+        pq_pub_path = pub_path.parent / "mldsa65_public.key"
+        pq_priv = load_mldsa65_private_key(pq_priv_path) if pq_priv_path.exists() else None
+        pq_pub = load_mldsa65_public_key(pq_pub_path) if pq_pub_path.exists() else None
+        envelope = sign_graph(
+            graph,
+            load_private_key(priv_path),
+            ttl_seconds=ttl,
+            mldsa_private_key=pq_priv,
+            mldsa_public_key=pq_pub,
+        )
         pub = load_public_key(pub_path)
-        verified = verify_envelope(envelope, pub, now=now)
+        vres = verify_envelope_with_policy(envelope, pub, now=now, mldsa_public_key=pq_pub)
+        verified = vres.graph
         verification = {
             "status": "verified",
             "keyid": keyid_for(pub),
-            "detail": "Signature valid and the graph is within its validity window.",
+            "signature_basis": vres.signature_basis,
+            "detail": f"Signature valid ({vres.signature_basis}) and the graph is within its validity window.",
         }
         render_target = verified
     else:
