@@ -184,6 +184,7 @@ class DependencyGraph:
     edges: list[Edge] = field(default_factory=list)
     version: str = SCHEMA_VERSION
     sequence: int = 1  # instance revision; re-learning bumps this
+    signing_profile: str = ""  # "dual:ed25519+ml-dsa-65" when dual-signed; empty for legacy
 
     def node(self, node_id: str) -> ServiceNode | None:
         for n in self.nodes:
@@ -201,7 +202,7 @@ class DependencyGraph:
         return now >= self.expires_at
 
     def to_dict(self) -> dict:
-        return {
+        d = {
             "graph_id": self.graph_id,
             "version": self.version,
             "sequence": self.sequence,
@@ -223,6 +224,9 @@ class DependencyGraph:
                 )
             ],
         }
+        if self.signing_profile:
+            d["signing_profile"] = self.signing_profile
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "DependencyGraph":
@@ -230,6 +234,7 @@ class DependencyGraph:
             graph_id=d["graph_id"],
             version=d.get("version", ""),
             sequence=int(d.get("sequence", 1)),
+            signing_profile=str(d.get("signing_profile", "")),
             producer=d.get("producer", ""),
             issued_at=int(d.get("issued_at", 0)),
             expires_at=int(d.get("expires_at", 0)),

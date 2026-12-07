@@ -9,7 +9,10 @@ description = "Learned, signed, expiring estate dependency graphs — evidence o
 readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
-dependencies = ["cryptography>=42"]
+dependencies = [
+    "cryptography>=42",
+    "dilithium-py>=1.5.1,<2.0.0",
+]
 
 [project.optional-dependencies]
 host = ["psutil>=5.9"]
