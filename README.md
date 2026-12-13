@@ -19,6 +19,10 @@
 
 > **Core Operational Principle:** **Observation proposes, a human signature disposes — expired means expired.**
 
+> [!TIP]
+> **Test G1-Manifest Locally with [G1 Estate Factory](https://github.com/cgilbert61/G1-Estate-Factory):**
+> Generate deterministic `small` / `mid` / `fortune500` synthetic enterprises with multi-unit and acquired-subsidiary topology, a claimed CMDB inventory (`declared.json`, explicitly labeled as claims — never evidence) seeded with four declaration error classes (`wrong-version`, `phantom-host`, `false-renewal`, `omitted-asset`), matching `scope.json` + `software/*.sbom.json` + host trees, `--epochs 0,30,90` temporal drift sequences, and `~/.g1/estates/<estate-id>.json` local discovery — then verify G1-Manifest's dependency graphs and CMDB reconciliation findings against `truth.json` (`declaration_errors[]`, `campaigns[]`, and `drift_events[]`).
+
 ---
 
 ## What Is G1-Manifest & What Problem Does It Solve?
@@ -294,13 +298,6 @@ G1-Manifest integrates with **G1-Docket** and **G1-Warrant** exclusively through
 | `cryptography` | `>=42` | Apache-2.0 / BSD-3-Clause | https://github.com/pyca/cryptography | Ed25519 key generation, DSSE signing & verification |
 | `psutil` (optional) | `>=5.9` | BSD-3-Clause | https://github.com/giampaolo/psutil | Live process loaded-module observation (`scan-host`) |
 | `pytest` (dev) | `>=8` | MIT | https://github.com/pytest-dev/pytest | Unit, conformance, and hardening test runner |
-
-### Synthetic Estate Testing (`G1-Estate-Factory`)
-
-To test **G1-Manifest**'s estate dependency graph construction and declared-vs-observed CMDB reconciliation against known ground truth, use the companion **[G1 Estate Factory](https://github.com/cgilbert61/G1-Estate-Factory)** repository:
-
-- **What it provides for G1-Manifest:** Deterministic `small` / `mid` / `fortune500` synthetic enterprises with multi-unit and acquired-subsidiary topology, a claimed CMDB inventory (`declared.json`, explicitly labeled as claims — never evidence) seeded with four declaration error classes (`wrong-version`, `phantom-host`, `false-renewal`, `omitted-asset`), matching `scope.json` + `software/*.sbom.json` + host trees, `--epochs 0,30,90` temporal drift sequences, and `~/.g1/estates/<estate-id>.json` local discovery.
-- **How to use it:** Generate an estate (or `--epochs 0,30,90` sequence) with `estate-factory build`, ingest `declared.json` alongside observed estate inputs into G1-Manifest, and verify reconciliation findings and temporal graph diffs against `truth.json` (`declaration_errors[]`, `campaigns[]`, and `drift_events[]`).
 
 ---
 
