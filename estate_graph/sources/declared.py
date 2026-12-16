@@ -26,27 +26,41 @@ class DeclaredModel:
     # ports, so reconciliation compares at pair level (see reconcile.py).
     pairs: set[tuple[str, str]] = field(default_factory=set)
     ip_to_service: dict[str, str] = field(default_factory=dict)
+    # Optional provenance when claims come from a discovered generated estate.
+    claim_origin: str = ""
+    estate_id: str = ""
 
     def targets_of(self, service_id: str) -> set[str]:
         return {t for (s, t) in self.pairs if s == service_id}
 
 
-def parse_declared(data) -> DeclaredModel:
+def parse_declared(
+    data,
+    *,
+    claim_origin: str = "",
+    estate_id: str = "",
+) -> DeclaredModel:
     if isinstance(data, list):
-        services, endpoints = data, {}
+        services, assets, endpoints = data, [], {}
     else:
         services = data.get("services", [])
+        assets = data.get("assets", []) if not services else []
         endpoints = data.get("endpoints", {}) or {}
-    model = DeclaredModel()
+    model = DeclaredModel(claim_origin=claim_origin, estate_id=estate_id)
     model.ip_to_service.update(endpoints)
     for svc in services:
         sid = svc["service_id"]
+        labels = dict(svc.get("labels", {}))
+        if claim_origin:
+            labels["claim_origin"] = claim_origin
+        if estate_id:
+            labels["estate_id"] = estate_id
         model.nodes.append(
             ServiceNode(
                 id=sid,
                 kind=svc.get("kind", "service"),
                 substrate=svc.get("substrate", "declared"),
-                labels=dict(svc.get("labels", {})),
+                labels=labels,
             )
         )
         for ip in svc.get("addresses", []) + svc.get("ips", []):
@@ -55,9 +69,48 @@ def parse_declared(data) -> DeclaredModel:
             target = peer["service_id"] if isinstance(peer, dict) else peer
             if target != sid:
                 model.pairs.add((sid, target))
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        aid = str(asset.get("id") or asset.get("service_id") or "").strip()
+        if not aid:
+            continue
+        labels = dict(asset.get("labels", {}))
+        for k in ("role", "unit", "env", "tier", "claimed_class", "claimed_tls_version"):
+            if asset.get(k):
+                labels[k] = str(asset[k])
+        if claim_origin:
+            labels["claim_origin"] = claim_origin
+        if estate_id:
+            labels["estate_id"] = estate_id
+        model.nodes.append(
+            ServiceNode(
+                id=aid,
+                kind=str(asset.get("kind") or "service"),
+                substrate=str(asset.get("substrate") or asset.get("env") or "declared"),
+                labels=labels,
+            )
+        )
+        for ip in (asset.get("addresses") or []) + (asset.get("ips") or []):
+            model.ip_to_service[str(ip)] = aid
+        for peer in asset.get("allowed_egress_services") or []:
+            target = peer["service_id"] if isinstance(peer, dict) else str(peer)
+            if target and target != aid:
+                model.pairs.add((aid, target))
+        for pkg in asset.get("claimed_packages") or []:
+            pkg_s = str(pkg).strip()
+            if pkg_s:
+                model.pairs.add((aid, f"pkg:{pkg_s}"))
     return model
 
 
-def load_declared(path: str) -> DeclaredModel:
+def load_declared(
+    path: str,
+    *,
+    claim_origin: str = "",
+    estate_id: str = "",
+) -> DeclaredModel:
     with open(path, encoding="utf-8") as fh:
-        return parse_declared(json.load(fh))
+        return parse_declared(
+            json.load(fh), claim_origin=claim_origin, estate_id=estate_id
+        )

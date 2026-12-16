@@ -8,6 +8,7 @@ from .generator import (
     build_rack_detail,
     build_site_buildings_detail,
     build_site_detail,
+    bundle_from_discovered_estate,
     export_for_manifest,
     generate_estate,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "build_rack_detail",
     "build_site_buildings_detail",
     "build_site_detail",
+    "bundle_from_discovered_estate",
     "export_for_manifest",
     "generate_estate",
     "render_globe_html",

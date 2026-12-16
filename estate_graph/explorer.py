@@ -61,8 +61,9 @@ def load_verified_or_expired(
     public_key: Ed25519PublicKey,
     *,
     now: int | None = None,
+    mldsa_public_key: bytes | None = None,
 ) -> tuple[DependencyGraph, dict]:
-    """Verify a DSSEv1 Ed25519 envelope for Explorer display.
+    """Verify a DSSEv1 Ed25519 (or dual Ed25519 + ML-DSA-65) envelope for Explorer display.
 
     - Valid signature + within validity window -> returns ``(graph, proof)``
       with ``proof["status"] == "verified"``.
@@ -76,7 +77,9 @@ def load_verified_or_expired(
     """
     kid = keyid_for(public_key)
     try:
-        graph = verify_envelope(envelope, public_key, now=now)
+        graph = verify_envelope(
+            envelope, public_key, now=now, mldsa_public_key=mldsa_public_key
+        )
         env_id = envelope_id_for(envelope, graph)
         return graph, {
             "status": "verified",
@@ -298,6 +301,7 @@ def build_diff_view(
     public_key: Ed25519PublicKey,
     *,
     now: int | None = None,
+    mldsa_public_key: bytes | None = None,
     layers: list[str] | set[str] | tuple[str, ...] | None = None,
     min_time: int | str | None = None,
     max_time: int | str | None = None,
@@ -311,8 +315,12 @@ def build_diff_view(
     nodes/edges, and edges whose evidence changed.
     """
     t0 = time.perf_counter()
-    graph_a_raw, proof_a = load_verified_or_expired(envelope_a, public_key, now=now)
-    graph_b_raw, proof_b = load_verified_or_expired(envelope_b, public_key, now=now)
+    graph_a_raw, proof_a = load_verified_or_expired(
+        envelope_a, public_key, now=now, mldsa_public_key=mldsa_public_key
+    )
+    graph_b_raw, proof_b = load_verified_or_expired(
+        envelope_b, public_key, now=now, mldsa_public_key=mldsa_public_key
+    )
 
     flt = _normalize_filters(
         layers=layers,

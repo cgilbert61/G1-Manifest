@@ -5,17 +5,41 @@
 
 from __future__ import annotations
 
+import html as _html
+
 from ..render import logo_data_uri
 
 
-def render_globe_html() -> str:
+def render_globe_html(discovered_estates=()) -> str:
     logo_uri = logo_data_uri()
     logo_img = (
         f'<img src="{logo_uri}" alt="G1 Logo" style="width:36px;height:36px;object-fit:contain;border-radius:4px;">'
         if logo_uri
         else ""
     )
-    return _GLOBE_HTML.replace("__LOGO_IMG__", logo_img)
+    estate_opts = ""
+    if discovered_estates:
+        opts = []
+        for idx, est in enumerate(discovered_estates):
+            sel = " selected" if idx == 0 else ""
+            label = f"{est.estate_id} ({est.industry}, {est.size})"
+            opts.append(
+                f'<option value="estate:{_html.escape(est.estate_id, quote=True)}"{sel}>'
+                f"{_html.escape(label)}</option>"
+            )
+        estate_opts = (
+            '<optgroup label="Discovered Estates (Estate Factory)">'
+            + "".join(opts)
+            + "</optgroup>"
+        )
+    out = _GLOBE_HTML.replace("__LOGO_IMG__", logo_img).replace(
+        "__DISCOVERED_ESTATE_OPTS__", estate_opts
+    )
+    if discovered_estates:
+        out = out.replace(
+            '<option value="f500" selected>', '<option value="f500">'
+        )
+    return out
 
 
 _GLOBE_HTML = r"""<!DOCTYPE html>
@@ -142,6 +166,7 @@ body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; b
       <h3>Estate Scale &amp; Scenarios</h3>
       <div class="row">
         <select id="sel-preset">
+          __DISCOVERED_ESTATE_OPTS__
           <option value="midmarket">Mid-Market (1,000 nodes)</option>
           <option value="enterprise">Enterprise (5,000 nodes)</option>
           <option value="f500" selected>Fortune 500 (15,000 nodes)</option>

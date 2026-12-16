@@ -200,12 +200,30 @@ class BaseDestinationAdapter:
         )
 
 
+_DESCRIPTOR_STRIP_KEYS = frozenset(
+    {
+        "estate_dir",
+        "declared_path",
+        "scope_path",
+        "profiles",
+        "up_at",
+        "seed_label",
+        "descriptor",
+        "estate_descriptor",
+    }
+)
+
+
+def _strip_descriptor_keys(labels: dict) -> dict:
+    return {k: v for k, v in labels.items() if k not in _DESCRIPTOR_STRIP_KEYS}
+
+
 def _node_record(node: ServiceNode, envelope_id: str, expires_at: int) -> dict:
     return {
         "id": node.id,
         "kind": node.kind,
         "substrate": node.substrate,
-        "labels": dict(node.labels),
+        "labels": _strip_descriptor_keys(dict(node.labels)),
         "envelope_id": envelope_id,
         "expires_at": expires_at,
     }
@@ -219,7 +237,7 @@ def _edge_record(edge: Edge, envelope_id: str, expires_at: int) -> dict:
         "protocol": edge.protocol,
         "layer": edge.layer,
         "low_frequency": edge.low_frequency,
-        "labels": dict(edge.labels),
+        "labels": _strip_descriptor_keys(dict(edge.labels)),
         "evidence": edge.evidence.to_dict(),
         "envelope_id": envelope_id,
         "expires_at": expires_at,

@@ -62,6 +62,20 @@ def _safe_html_name(raw: str, default: str = "estate_view") -> str:
     return f"{stem}.html"
 
 
+def _safe_child_path(base_dir: Path, filename: str) -> Path:
+    """Resolve a direct child filename inside ``base_dir``, rejecting traversal."""
+    if not filename or "/" in filename or "\\" in filename or filename in (".", ".."):
+        raise ValueError(f"invalid filename: {filename!r}")
+    base = os.path.realpath(str(base_dir))
+    fullpath = os.path.normpath(os.path.join(base, filename))
+    if not fullpath.startswith(base + os.sep):
+        raise ValueError(f"path escapes base directory: {filename!r}")
+    resolved = os.path.realpath(fullpath)
+    if not resolved.startswith(base + os.sep) or os.path.dirname(resolved) != base:
+        raise ValueError(f"resolved path escapes base directory: {filename!r}")
+    return Path(resolved)
+
+
 def _ensure_keys(keys_dir: Path) -> tuple[Path, Path]:
     priv = keys_dir / "private.pem"
     pub = keys_dir / "public.pem"
@@ -92,13 +106,13 @@ def _save_scan_envelope(
 ) -> Path:
     """Persist a signed DSSE envelope alongside its rendered witness page."""
     env_dir = _envelopes_dir(views_dir)
-    stem = Path(view_filename).stem
-    env_path = env_dir / f"{stem}.envelope.json"
+    stem = _safe_html_name(view_filename, "scan")[:-5]
+    env_path = _safe_child_path(env_dir, f"{stem}.envelope.json")
     env_path.write_text(
         json.dumps(envelope, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     if declared_json is not None:
-        decl_path = env_dir / f"{stem}.declared.json"
+        decl_path = _safe_child_path(env_dir, f"{stem}.declared.json")
         if isinstance(declared_json, str):
             decl_path.write_text(declared_json, encoding="utf-8")
         else:
@@ -167,8 +181,29 @@ def render_index(
     views_dir: Path,
     keys_dir: Path | None = None,
     principal: dict | None = None,
+    *,
+    estates_dir: str | Path | None = None,
+    liveness_checker=None,
 ) -> str:
+    from .discovery import discover_estates
+
     views = _views_metadata(views_dir)
+    discovered_estates = discover_estates(
+        estates_dir, liveness_checker=liveness_checker
+    )
+    estate_selector_html = ""
+    if discovered_estates:
+        opts = ['<option value="">— Upload declared_model.json manually —</option>']
+        for est in discovered_estates:
+            label = f"{est.estate_id} ({est.industry}, {est.size}, claims: generated)"
+            opts.append(
+                f'<option value="{html.escape(est.estate_id, quote=True)}">'
+                f"{html.escape(label)}</option>"
+            )
+        estate_selector_html = (
+            '<label><span>Discovered Estate (optional declaration &amp; scope source)</span>'
+            '<select id="e-estate">' + "".join(opts) + "</select></label>"
+        )
     keyid = "not generated yet"
     if keys_dir is not None and (keys_dir / "public.pem").is_file():
         try:
@@ -350,8 +385,11 @@ def render_index(
         "(AWS VPC Flow Logs, Cilium Hubble JSONL, OpenLineage JSON), reconcile "
         "evidence against declarations, sign a DSSE envelope, and render a witness page.</p>"
         '<form id="form-estate" class="form">'
+        f"{estate_selector_html}"
         '<label><span>Declared Model JSON (<code>declared_model.json</code>) *</span>'
-        '<input type="file" id="e-declared" accept=".json" required></label>'
+        '<input type="file" id="e-declared" accept=".json"'
+        + ("" if discovered_estates else " required")
+        + "></label>"
         '<label><span>AWS VPC Flow Logs (<code>.txt</code> / <code>.log</code>, optional)</span>'
         '<input type="file" id="e-flowlogs" accept=".txt,.log" multiple></label>'
         '<label><span>Cilium Hubble JSONL (<code>.jsonl</code>, optional)</span>'
@@ -429,45 +467,101 @@ def render_index(
     )
 
 
-def _run_estate_scan(body: dict, views_dir: Path, keys_dir: Path) -> dict:
-    declared_text = body.get("declared")
-    if not declared_text or not isinstance(declared_text, str):
-        raise ValueError("declared model JSON is required")
-    try:
-        declared = parse_declared(json.loads(declared_text))
-    except Exception as exc:
-        raise ValueError(f"invalid declared model JSON: {exc}") from exc
+def _run_estate_scan(
+    body: dict,
+    views_dir: Path,
+    keys_dir: Path,
+    *,
+    estates_dir: str | Path | None = None,
+    liveness_checker=None,
+) -> dict:
+    from .discovery import filter_observations_by_scope, find_estate, load_scope
+
+    estate_id_req = str(body.get("estate_id") or "").strip()
+    estate_desc = None
+    scope = None
+    if estate_id_req:
+        estate_desc = find_estate(
+            estate_id_req, estates_dir=estates_dir, liveness_checker=liveness_checker
+        )
+        if estate_desc is None:
+            raise ValueError(f"estate {estate_id_req!r} is not available")
+        declared_text = estate_desc.declared_path.read_text(encoding="utf-8")
+        try:
+            declared = parse_declared(
+                json.loads(declared_text),
+                claim_origin="generated",
+                estate_id=estate_desc.estate_id,
+            )
+        except Exception as exc:
+            raise ValueError(f"invalid estate declared.json: {exc}") from exc
+        scope = load_scope(estate_desc.scope_path, base_dir=estate_desc.estate_dir)
+    else:
+        declared_text = body.get("declared")
+        if not declared_text or not isinstance(declared_text, str):
+            raise ValueError("declared model JSON is required")
+        try:
+            declared = parse_declared(json.loads(declared_text))
+        except Exception as exc:
+            raise ValueError(f"invalid declared model JSON: {exc}") from exc
 
     observations = []
-    for text in body.get("flowlogs") or []:
-        if text:
-            observations += parse_flow_logs(str(text), declared.ip_to_service)
-    for text in body.get("hubble") or []:
-        if text:
-            observations += parse_hubble(str(text))
+    flowlog_texts = [str(t) for t in (body.get("flowlogs") or []) if t]
+    if not flowlog_texts and scope is not None:
+        flowlog_texts = [p.read_text(encoding="utf-8") for p in scope.flowlog_paths]
+    for text in flowlog_texts:
+        observations += parse_flow_logs(text, declared.ip_to_service)
+
+    hubble_texts = [str(t) for t in (body.get("hubble") or []) if t]
+    if not hubble_texts and scope is not None:
+        hubble_texts = [p.read_text(encoding="utf-8") for p in scope.hubble_paths]
+    for text in hubble_texts:
+        observations += parse_hubble(text)
+
+    if scope is not None:
+        observations = filter_observations_by_scope(
+            observations, scope, ip_to_service=declared.ip_to_service
+        )
 
     lineage_edges, lineage_nodes = [], []
-    for text in body.get("lineage") or []:
-        if text:
-            try:
-                edges, nodes = parse_lineage(json.loads(str(text)))
-            except Exception as exc:
-                raise ValueError(f"invalid lineage JSON: {exc}") from exc
-            lineage_edges += edges
-            lineage_nodes += nodes
+    lineage_texts = [str(t) for t in (body.get("lineage") or []) if t]
+    if not lineage_texts and scope is not None:
+        lineage_texts = [p.read_text(encoding="utf-8") for p in scope.lineage_paths]
+    for text in lineage_texts:
+        try:
+            edges, nodes = parse_lineage(json.loads(text))
+        except Exception as exc:
+            raise ValueError(f"invalid lineage JSON: {exc}") from exc
+        lineage_edges += edges
+        lineage_nodes += nodes
 
     ttl = int(body.get("ttl") or DEFAULT_TTL_SECONDS)
     if ttl <= 0:
         raise ValueError("ttl must be a positive integer")
 
     now = int(time.time())
+    if estate_desc is not None and not observations:
+        from .discovery import load_estate_sboms
+
+        sbom_nodes, sbom_edges = load_estate_sboms(
+            estate_desc.estate_dir, scope, now=now
+        )
+        lineage_nodes += sbom_nodes
+        lineage_edges += sbom_edges
     graph = aggregate(
         observations,
         declared_nodes=declared.nodes,
         extra_edges=lineage_edges,
         extra_nodes=lineage_nodes,
+        graph_id=(
+            f"estate-graph:{estate_desc.estate_id}"
+            if estate_desc is not None
+            else "estate-graph"
+        ),
         issued_at=now,
         ttl_seconds=ttl,
+        estate_id=estate_desc.estate_id if estate_desc is not None else "",
+        claim_origin="generated" if estate_desc is not None else "",
     )
     report = reconcile(graph, declared)
 
@@ -507,14 +601,14 @@ def _run_estate_scan(body: dict, views_dir: Path, keys_dir: Path) -> dict:
         render_target = graph
 
     filename = _safe_html_name(str(body.get("name") or "estate_view"), "estate_view")
-    out_path = views_dir / filename
+    out_path = _safe_child_path(views_dir, filename)
     out_path.write_text(
         render_html(render_target, reconcile_report=report, verification=verification),
         encoding="utf-8",
     )
     if should_sign:
         _save_scan_envelope(views_dir, filename, envelope, declared_json=declared_text)
-    return {
+    res = {
         "ok": True,
         "view": filename,
         "url": f"/{filename}",
@@ -525,6 +619,10 @@ def _run_estate_scan(body: dict, views_dir: Path, keys_dir: Path) -> dict:
         "summary": report["summary"],
         "views": _views_metadata(views_dir),
     }
+    if estate_desc is not None:
+        res["estate_id"] = estate_desc.estate_id
+        res["claim_origin"] = "generated"
+    return res
 
 
 def _run_host_scan(body: dict, views_dir: Path, keys_dir: Path) -> dict:
@@ -570,7 +668,7 @@ def _run_host_scan(body: dict, views_dir: Path, keys_dir: Path) -> dict:
     }
 
     filename = _safe_html_name(str(body.get("name") or "host_view"), "host_view")
-    out_path = views_dir / filename
+    out_path = _safe_child_path(views_dir, filename)
     out_path.write_text(
         render_html(
             verified,
@@ -775,7 +873,7 @@ def _run_ingest_host(body: dict, views_dir: Path, keys_dir: Path) -> dict:
 
     default_name = f"{hostname}_{platform}_view"
     filename = _safe_html_name(str(body.get("name") or default_name), default_name)
-    out_path = views_dir / filename
+    out_path = _safe_child_path(views_dir, filename)
     out_path.write_text(
         render_html(
             verified,
@@ -1017,7 +1115,7 @@ def _run_render_artifact(body: dict, views_dir: Path, keys_dir: Path) -> dict:
 
     report = reconcile(graph, declared) if declared is not None else None
     filename = _safe_html_name(str(body.get("name") or "uploaded_view"), "uploaded_view")
-    out_path = views_dir / filename
+    out_path = _safe_child_path(views_dir, filename)
     out_path.write_text(
         render_html(graph, reconcile_report=report, verification=verification),
         encoding="utf-8",
@@ -1294,7 +1392,7 @@ def _run_ingest_once(views_dir: Path, keys_dir: Path, cfg_path: Path) -> dict:
     pub = load_public_key(pub_path)
     verified = verify_envelope(env, pub)
     filename = _safe_html_name(f"{cfg['graph_id']}_ingested_view", "ingested_view")
-    (views_dir / filename).write_text(
+    _safe_child_path(views_dir, filename).write_text(
         render_html(
             verified,
             verification={
@@ -1393,15 +1491,15 @@ def _resolve_explorer_pubkey(body: dict, keys_dir: Path):
 
 def _load_stored_envelope(views_dir: Path, name: str) -> tuple[dict, str | None]:
     safe_stem = _safe_html_name(name, "scan")[:-5]
-    env_dir = _envelopes_dir(views_dir).resolve()
-    env_path = (env_dir / f"{safe_stem}.envelope.json").resolve()
-    if env_path.parent != env_dir or not env_path.is_file():
+    env_dir = _envelopes_dir(views_dir)
+    env_path = _safe_child_path(env_dir, f"{safe_stem}.envelope.json")
+    if not env_path.is_file():
         raise ValueError(f"stored envelope {name!r} not found")
     envelope = json.loads(env_path.read_text(encoding="utf-8"))
-    decl_path = (env_dir / f"{safe_stem}.declared.json").resolve()
+    decl_path = _safe_child_path(env_dir, f"{safe_stem}.declared.json")
     decl_text = (
         decl_path.read_text(encoding="utf-8")
-        if (decl_path.parent == env_dir and decl_path.is_file())
+        if decl_path.is_file()
         else None
     )
     return envelope, decl_text
@@ -1443,6 +1541,13 @@ def _run_explorer_query(path: str, body: dict, views_dir: Path, keys_dir: Path) 
         "min_flow_count": int(body.get("min_flow_count") or 0),
     }
 
+    pq_pub = None
+    pq_pub_path = keys_dir / "mldsa65_public.key"
+    if pq_pub_path.is_file():
+        from .sign import load_mldsa65_public_key
+
+        pq_pub = load_mldsa65_public_key(pq_pub_path)
+
     if path == "/api/explorer/diff":
         if env_name and env_name != "__demo__":
             env_a, _ = _load_stored_envelope(views_dir, env_name)
@@ -1465,7 +1570,9 @@ def _run_explorer_query(path: str, body: dict, views_dir: Path, keys_dir: Path) 
 
         if not isinstance(env_a, dict) or not isinstance(env_b, dict):
             raise ValueError("envelope_a and envelope_b JSON objects are required")
-        result = build_diff_view(env_a, env_b, pub, now=now, **flt)
+        result = build_diff_view(
+            env_a, env_b, pub, now=now, mldsa_public_key=pq_pub, **flt
+        )
         return {"ok": True, "result": result}
 
     stored_decl_text: str | None = None
@@ -1478,7 +1585,9 @@ def _run_explorer_query(path: str, body: dict, views_dir: Path, keys_dir: Path) 
         env = demo["env_b"]
     if not isinstance(env, dict):
         raise ValueError("envelope JSON object is required")
-    graph, proof = load_verified_or_expired(env, pub, now=now)
+    graph, proof = load_verified_or_expired(
+        env, pub, now=now, mldsa_public_key=pq_pub
+    )
 
     if path == "/api/explorer/search":
         matches = search_nodes(
@@ -1545,6 +1654,8 @@ def make_handler(
     *,
     require_auth: bool | None = None,
     auth_manager: ManifestAuthManager | None = None,
+    estates_dir: str | Path | None = None,
+    liveness_checker=None,
 ):
     root = views_dir.resolve()
     kdir = (keys_dir or (root.parent / "keys")).resolve()
@@ -1559,9 +1670,16 @@ def make_handler(
 
     def _get_globe_estate():
         if globe_state["estate"] is None:
-            from .globe import generate_estate
+            from .discovery import discover_estates
+            from .globe import bundle_from_discovered_estate, generate_estate
 
-            globe_state["estate"] = generate_estate(preset="f500", seed=42)
+            discovered = discover_estates(
+                estates_dir, liveness_checker=liveness_checker
+            )
+            if discovered:
+                globe_state["estate"] = bundle_from_discovered_estate(discovered[0])
+            else:
+                globe_state["estate"] = generate_estate(preset="f500", seed=42)
         return globe_state["estate"]
 
     class WitnessHandler(BaseHTTPRequestHandler):
@@ -1702,7 +1820,13 @@ def make_handler(
                 self._send(
                     HTTPStatus.OK,
                     "text/html; charset=utf-8",
-                    render_index(root, kdir, principal=principal).encode("utf-8"),
+                    render_index(
+                        root,
+                        kdir,
+                        principal=principal,
+                        estates_dir=estates_dir,
+                        liveness_checker=liveness_checker,
+                    ).encode("utf-8"),
                 )
                 return
 
@@ -1726,12 +1850,16 @@ def make_handler(
                 )
                 return
             if path == "/globe":
+                from .discovery import discover_estates
                 from .globe import render_globe_html
 
+                discovered = discover_estates(
+                    estates_dir, liveness_checker=liveness_checker
+                )
                 self._send(
                     HTTPStatus.OK,
                     "text/html; charset=utf-8",
-                    render_globe_html().encode("utf-8"),
+                    render_globe_html(discovered_estates=discovered).encode("utf-8"),
                 )
                 return
             if path == "/api/globe":
@@ -1860,16 +1988,23 @@ def make_handler(
                 return
             if path.startswith("/api/explorer/envelopes/"):
                 fname = path[len("/api/explorer/envelopes/") :]
-                if "/" in fname or "\\" in fname or not fname.endswith(".envelope.json"):
+                if not fname.endswith(".envelope.json"):
                     self._send(
                         HTTPStatus.NOT_FOUND,
                         "text/plain; charset=utf-8",
                         b"Not Found\n",
                     )
                     return
-                env_dir = _envelopes_dir(root).resolve()
-                target = (env_dir / fname).resolve()
-                if target.parent != env_dir or not target.is_file():
+                try:
+                    target = _safe_child_path(_envelopes_dir(root), fname)
+                except ValueError:
+                    self._send(
+                        HTTPStatus.NOT_FOUND,
+                        "text/plain; charset=utf-8",
+                        b"Not Found\n",
+                    )
+                    return
+                if not target.is_file():
                     self._send(
                         HTTPStatus.NOT_FOUND,
                         "text/plain; charset=utf-8",
@@ -1890,6 +2025,17 @@ def make_handler(
                 return
             if path == "/api/views":
                 self._send_json(HTTPStatus.OK, {"views": _views_metadata(root)})
+                return
+            if path == "/api/estates":
+                from .discovery import discover_estates
+
+                items = [
+                    e.public_summary()
+                    for e in discover_estates(
+                        estates_dir, liveness_checker=liveness_checker
+                    )
+                ]
+                self._send_json(HTTPStatus.OK, {"ok": True, "estates": items})
                 return
             if path == "/api/ingest/config":
                 self._send_json(
@@ -1962,15 +2108,23 @@ def make_handler(
                 return
 
             rel = path.lstrip("/")
-            if not rel or "/" in rel or "\\" in rel or not rel.lower().endswith(".html"):
+            if not rel or not rel.lower().endswith(".html"):
                 self._send(
                     HTTPStatus.NOT_FOUND,
                     "text/plain; charset=utf-8",
                     b"Not Found\n",
                 )
                 return
-            target = (root / rel).resolve()
-            if target.parent != root or not target.is_file():
+            try:
+                target = _safe_child_path(root, rel)
+            except ValueError:
+                self._send(
+                    HTTPStatus.NOT_FOUND,
+                    "text/plain; charset=utf-8",
+                    b"Not Found\n",
+                )
+                return
+            if not target.is_file():
                 self._send(
                     HTTPStatus.NOT_FOUND,
                     "text/plain; charset=utf-8",
@@ -2116,16 +2270,32 @@ def make_handler(
                         )
                         return
                 elif path == "/api/globe/generate":
-                    from .globe import build_globe_summary, generate_estate
+                    from .discovery import find_estate
+                    from .globe import (
+                        build_globe_summary,
+                        bundle_from_discovered_estate,
+                        generate_estate,
+                    )
 
                     preset = str(body.get("preset") or "f500")
-                    seed = int(body.get("seed") if body.get("seed") is not None else 42)
-                    scenarios = body.get("scenarios")
-                    globe_state["estate"] = generate_estate(
-                        preset=preset,
-                        seed=seed,
-                        scenarios=scenarios if isinstance(scenarios, dict) else None,
-                    )
+                    if preset.startswith("estate:"):
+                        est_id = preset[len("estate:") :].strip()
+                        est = find_estate(
+                            est_id,
+                            estates_dir=estates_dir,
+                            liveness_checker=liveness_checker,
+                        )
+                        if est is None:
+                            raise ValueError(f"estate {est_id!r} is not available")
+                        globe_state["estate"] = bundle_from_discovered_estate(est)
+                    else:
+                        seed = int(body.get("seed") if body.get("seed") is not None else 42)
+                        scenarios = body.get("scenarios")
+                        globe_state["estate"] = generate_estate(
+                            preset=preset,
+                            seed=seed,
+                            scenarios=scenarios if isinstance(scenarios, dict) else None,
+                        )
                     res = {
                         "ok": True,
                         "globe": build_globe_summary(globe_state["estate"]),
@@ -2153,7 +2323,13 @@ def make_handler(
                         "explore_url": f"/explorer?envelope={quote(stem)}",
                     }
                 elif path == "/api/scan/estate":
-                    res = _run_estate_scan(body, root, kdir)
+                    res = _run_estate_scan(
+                        body,
+                        root,
+                        kdir,
+                        estates_dir=estates_dir,
+                        liveness_checker=liveness_checker,
+                    )
                 elif path == "/api/scan/host":
                     res = _run_host_scan(body, root, kdir)
                 elif path == "/api/scan/demo":
@@ -2258,12 +2434,21 @@ def serve_views(
     keys_dir: str | Path | None = None,
     *,
     require_auth: bool | None = None,
+    estates_dir: str | Path | None = None,
+    liveness_checker=None,
 ) -> ThreadingHTTPServer:
     root = Path(views_dir)
     root.mkdir(parents=True, exist_ok=True)
     kdir = Path(keys_dir) if keys_dir is not None else root.parent / "keys"
     return ThreadingHTTPServer(
-        (host, port), make_handler(root, kdir, require_auth=require_auth)
+        (host, port),
+        make_handler(
+            root,
+            kdir,
+            require_auth=require_auth,
+            estates_dir=estates_dir,
+            liveness_checker=liveness_checker,
+        ),
     )
 
 
@@ -2651,10 +2836,13 @@ document.getElementById('form-estate').addEventListener('submit', async e => {
   const btn = e.target.querySelector('button[type="submit"]');
   btn.disabled = true;
   try {
+    const estateSel = document.getElementById('e-estate');
+    const estateId = estateSel ? estateSel.value : '';
     const declared = await readFileText(document.getElementById('e-declared'));
-    if (!declared) throw new Error('Please choose a declared model JSON file.');
+    if (!declared && !estateId) throw new Error('Please choose a declared model JSON file.');
     const res = await postJson('/api/scan/estate', {
       declared,
+      estate_id: estateId || undefined,
       flowlogs: await readAllFilesText(document.getElementById('e-flowlogs')),
       hubble: await readAllFilesText(document.getElementById('e-hubble')),
       lineage: await readAllFilesText(document.getElementById('e-lineage')),

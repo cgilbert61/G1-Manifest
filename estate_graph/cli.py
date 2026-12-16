@@ -60,25 +60,65 @@ def build_graph(
     hubble_paths=(),
     lineage_paths=(),
     issued_at=None,
+    *,
+    estate=None,
 ):
     """Shared build path for the `build` and `demo` subcommands."""
-    declared = load_declared(declared_path)
+    if estate is not None:
+        from .discovery import filter_observations_by_scope, load_scope
+
+        declared = load_declared(
+            str(estate.declared_path),
+            claim_origin="generated",
+            estate_id=estate.estate_id,
+        )
+        scope = load_scope(estate.scope_path, base_dir=estate.estate_dir)
+        fl_paths = list(flowlog_paths) if flowlog_paths else list(scope.flowlog_paths)
+        hb_paths = list(hubble_paths) if hubble_paths else list(scope.hubble_paths)
+        ln_paths = list(lineage_paths) if lineage_paths else list(scope.lineage_paths)
+    else:
+        declared = load_declared(declared_path)
+        scope = None
+        fl_paths = list(flowlog_paths)
+        hb_paths = list(hubble_paths)
+        ln_paths = list(lineage_paths)
+
     observations = []
-    for path in flowlog_paths:
+    for path in fl_paths:
         observations += load_flow_logs(path, declared.ip_to_service)
-    for path in hubble_paths:
+    for path in hb_paths:
         observations += load_hubble(path)
+    if scope is not None:
+        from .discovery import filter_observations_by_scope
+
+        observations = filter_observations_by_scope(
+            observations, scope, ip_to_service=declared.ip_to_service
+        )
+
     lineage_edges, lineage_nodes = [], []
-    for path in lineage_paths:
+    for path in ln_paths:
         edges, nodes = load_lineage(path)
         lineage_edges += edges
         lineage_nodes += nodes
+    if estate is not None and not observations:
+        from .discovery import load_estate_sboms
+
+        sbom_nodes, sbom_edges = load_estate_sboms(
+            estate.estate_dir, scope, now=int(issued_at or time.time())
+        )
+        lineage_nodes += sbom_nodes
+        lineage_edges += sbom_edges
     graph = aggregate(
         observations,
         declared_nodes=declared.nodes,
         extra_edges=lineage_edges,
         extra_nodes=lineage_nodes,
+        graph_id=(
+            f"estate-graph:{estate.estate_id}" if estate is not None else "estate-graph"
+        ),
         issued_at=issued_at,
+        estate_id=estate.estate_id if estate is not None else "",
+        claim_origin="generated" if estate is not None else "",
     )
     return graph, declared
 
@@ -97,8 +137,23 @@ def cmd_keygen(args) -> int:
 
 
 def cmd_build(args) -> int:
+    estate = None
+    if getattr(args, "estate", None):
+        from .discovery import find_estate
+
+        estate = find_estate(args.estate)
+        if estate is None and not args.declared:
+            print(f"FAIL: estate {args.estate!r} is not available", file=sys.stderr)
+            return 1
+    if estate is None and not args.declared:
+        print("FAIL: give --declared or --estate", file=sys.stderr)
+        return 2
     graph, _declared = build_graph(
-        args.declared, args.flowlogs or [], args.hubble or [], args.lineage or []
+        args.declared,
+        args.flowlogs or [],
+        args.hubble or [],
+        args.lineage or [],
+        estate=estate,
     )
     _write_json(graph.to_dict(), args.out)
     print(
@@ -122,11 +177,40 @@ def cmd_sign(args) -> int:
 
 
 def cmd_reconcile(args) -> int:
-    declared = load_declared(args.declared)
+    if getattr(args, "estate", None):
+        from .discovery import find_estate
+
+        estate = find_estate(args.estate)
+        if estate is None and not args.declared:
+            print(f"FAIL: estate {args.estate!r} is not available", file=sys.stderr)
+            return 1
+        declared = (
+            load_declared(
+                str(estate.declared_path),
+                claim_origin="generated",
+                estate_id=estate.estate_id,
+            )
+            if estate is not None
+            else load_declared(args.declared)
+        )
+    else:
+        if not args.declared:
+            print("FAIL: give --declared or --estate", file=sys.stderr)
+            return 2
+        declared = load_declared(args.declared)
     graph = DependencyGraph.from_dict(
         json.loads(Path(args.graph).read_text(encoding="utf-8"))
     )
     print(json.dumps(reconcile(graph, declared), indent=2, sort_keys=True))
+    return 0
+
+
+def cmd_estates(_args) -> int:
+    """Quietly list discovered live estates (empty list when none exist)."""
+    from .discovery import discover_estates
+
+    items = [e.public_summary() for e in discover_estates()]
+    print(json.dumps(items, indent=2, sort_keys=True))
     return 0
 
 
@@ -573,7 +657,8 @@ def main(argv=None) -> int:
     p.set_defaults(func=cmd_keygen)
 
     p = sub.add_parser("build", help="build a graph from evidence sources")
-    p.add_argument("--declared", required=True)
+    p.add_argument("--declared", help="declared model JSON path")
+    p.add_argument("--estate", help="discovered estate ID (loads declared.json & scope.json)")
     p.add_argument("--flowlogs", nargs="*", default=[])
     p.add_argument("--hubble", nargs="*", default=[])
     p.add_argument("--lineage", nargs="*", default=[])
@@ -588,9 +673,15 @@ def main(argv=None) -> int:
     p.set_defaults(func=cmd_sign)
 
     p = sub.add_parser("reconcile", help="diff a graph against the declared model")
-    p.add_argument("--declared", required=True)
+    p.add_argument("--declared", help="declared model JSON path")
+    p.add_argument("--estate", help="discovered estate ID (loads declared.json)")
     p.add_argument("--graph", required=True)
     p.set_defaults(func=cmd_reconcile)
+
+    p = sub.add_parser(
+        "estates", help="quietly list discovered live estate descriptors"
+    )
+    p.set_defaults(func=cmd_estates)
 
     p = sub.add_parser("verify", help="verify an envelope against a public key")
     p.add_argument("--envelope", required=True)

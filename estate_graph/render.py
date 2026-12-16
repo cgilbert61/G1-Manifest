@@ -357,9 +357,25 @@ def render_html(
         f'<div class="brand-sub">{html.escape(subtitle)}</div>'
         "</div></div>"
     )
+    estate_id = getattr(graph, "estate_id", "") or (
+        reconcile_report.get("estate_id", "") if reconcile_report else ""
+    )
+    claim_origin = getattr(graph, "claim_origin", "") or (
+        reconcile_report.get("claim_origin", "") if reconcile_report else ""
+    )
+    estate_meta = ""
+    if estate_id:
+        origin_suffix = (
+            f" (claims: {html.escape(str(claim_origin))})" if claim_origin else ""
+        )
+        estate_meta = (
+            f"<span>Estate <strong>{html.escape(str(estate_id))}</strong>"
+            f"{origin_suffix}</span>"
+        )
     parts.append('<div class="meta">')
     parts.append(
         f"<span>Graph <strong>{html.escape(graph.graph_id)}</strong></span>"
+        f"{estate_meta}"
         f"<span>Producer {html.escape(graph.producer)}</span>"
         f"<span>Schema v{html.escape(graph.version)} · seq {graph.sequence}</span>"
         f"<span>Issued {html.escape(iso_utc(graph.issued_at))}</span>"

@@ -185,6 +185,8 @@ class DependencyGraph:
     version: str = SCHEMA_VERSION
     sequence: int = 1  # instance revision; re-learning bumps this
     signing_profile: str = ""  # "dual:ed25519+ml-dsa-65" when dual-signed; empty for legacy
+    estate_id: str = ""  # populated only for discovered-estate runs
+    claim_origin: str = ""  # e.g. "generated" when claims came from a discovered estate
 
     def node(self, node_id: str) -> ServiceNode | None:
         for n in self.nodes:
@@ -226,6 +228,10 @@ class DependencyGraph:
         }
         if self.signing_profile:
             d["signing_profile"] = self.signing_profile
+        if self.estate_id:
+            d["estate_id"] = self.estate_id
+        if self.claim_origin:
+            d["claim_origin"] = self.claim_origin
         return d
 
     @classmethod
@@ -235,6 +241,8 @@ class DependencyGraph:
             version=d.get("version", ""),
             sequence=int(d.get("sequence", 1)),
             signing_profile=str(d.get("signing_profile", "")),
+            estate_id=str(d.get("estate_id", "")),
+            claim_origin=str(d.get("claim_origin", "")),
             producer=d.get("producer", ""),
             issued_at=int(d.get("issued_at", 0)),
             expires_at=int(d.get("expires_at", 0)),

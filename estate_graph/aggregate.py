@@ -35,6 +35,8 @@ def aggregate(
     ttl_seconds: int = 86400,
     low_frequency_threshold: int = DEFAULT_LOW_FREQUENCY_THRESHOLD,
     sequence: int = 1,
+    estate_id: str = "",
+    claim_origin: str = "",
 ) -> DependencyGraph:
     issued = int(issued_at if issued_at is not None else time.time())
     nodes: dict[str, ServiceNode] = {}
@@ -116,6 +118,8 @@ def aggregate(
         issued_at=issued,
         expires_at=issued + ttl_seconds,
         sequence=sequence,
+        estate_id=estate_id,
+        claim_origin=claim_origin,
         nodes=sorted(nodes.values(), key=lambda n: n.id),
         edges=sorted(
             edges.values(),

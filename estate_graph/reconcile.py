@@ -20,13 +20,16 @@ along in each entry for the human reading it.
 
 from __future__ import annotations
 
-from .model import DependencyGraph
+from .model import LAYER_PACKAGE, DependencyGraph
 from .sources.declared import DeclaredModel
 
 
 def _learned_pairs(graph: DependencyGraph) -> dict[tuple, list[dict]]:
     pairs: dict[tuple, list[dict]] = {}
-    for edge in graph.network_edges():
+    edges = graph.network_edges()
+    if not edges:
+        edges = graph.edges_on_layer(LAYER_PACKAGE)
+    for edge in edges:
         pairs.setdefault(edge.pair(), []).append(
             {
                 "port": edge.port,
@@ -72,7 +75,7 @@ def reconcile(graph: DependencyGraph, declared: DeclaredModel) -> dict:
         e["note"] = "declared but not observed in window; stale candidate"
         declared_unobserved.append(e)
 
-    return {
+    result = {
         "graph_id": graph.graph_id,
         "summary": {
             "confirmed": len(confirmed),
@@ -83,3 +86,10 @@ def reconcile(graph: DependencyGraph, declared: DeclaredModel) -> dict:
         "observed_undeclared": observed_undeclared,
         "declared_unobserved": declared_unobserved,
     }
+    estate_id = graph.estate_id or declared.estate_id
+    claim_origin = graph.claim_origin or declared.claim_origin
+    if estate_id:
+        result["estate_id"] = estate_id
+    if claim_origin:
+        result["claim_origin"] = claim_origin
+    return result

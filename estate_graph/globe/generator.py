@@ -1020,3 +1020,138 @@ def export_for_manifest(
     ]
     declared_slice = {"services": kept_services, "endpoints": {}}
     return graph_slice, declared_slice
+
+
+_UNIT_TO_SITE = {
+    "core-banking": "iad-aws",
+    "markets-fix": "lon-hq",
+    "wealth-ops": "chi-hub",
+    "acquired-vanguard": "nyc-hq",
+}
+_FALLBACK_SITES = ("iad-aws", "lon-hq", "chi-hub", "nyc-hq", "fra-colo", "sin-aws")
+
+
+def bundle_from_discovered_estate(descriptor) -> EstateBundle:
+    """Adapt a discovered Estate Factory estate into a 3D Globe EstateBundle."""
+    from ..cli import build_graph
+    from ..reconcile import reconcile
+
+    t0 = time.perf_counter()
+    now = int(time.time())
+    graph, declared = build_graph(None, issued_at=now, estate=descriptor)
+    report = reconcile(graph, declared)
+
+    undeclared_targets = {
+        f["target"] for f in report.get("observed_undeclared", [])
+    }
+
+    unit_map: dict[str, str] = {}
+    site_cursor: dict[str, int] = defaultdict(int)
+    nodes_out: list[dict] = []
+
+    for n in graph.nodes:
+        labels = dict(n.labels)
+        unit = str(labels.get("unit") or labels.get("substrate") or n.substrate or "core")
+        if n.kind == "package":
+            site_id = "ext-rogue" if n.id in undeclared_targets else "iad-colo"
+            bu = "software-supply-chain"
+        elif n.kind == "external" or n.id.startswith("ip:"):
+            site_id = "ext-rogue"
+            bu = "external"
+        else:
+            if unit in _UNIT_TO_SITE and _UNIT_TO_SITE[unit] in SITE_BY_ID:
+                site_id = _UNIT_TO_SITE[unit]
+            else:
+                if unit not in unit_map:
+                    unit_map[unit] = _FALLBACK_SITES[len(unit_map) % len(_FALLBACK_SITES)]
+                site_id = unit_map[unit]
+            bu = unit
+
+        site = SITE_BY_ID[site_id]
+        bldgs = site_buildings(site)
+        idx = site_cursor[site_id]
+        site_cursor[site_id] += 1
+        bldg = bldgs[idx % len(bldgs)] if bldgs else None
+        bldg_id = bldg["id"] if bldg else ""
+        racks = building_racks(bldg) if bldg else []
+        rack_id = racks[(idx // max(1, len(bldgs))) % len(racks)]["id"] if racks else ""
+        u_pos = 2 + ((idx * 2) % 38)
+
+        labels.update(
+            {
+                "site": site_id,
+                "site_name": site["name"],
+                "city": site["city"],
+                "country": site["country"],
+                "region": site["region"],
+                "lat": site["lat"],
+                "lon": site["lon"],
+                "site_type": site["site_type"],
+                "business_unit": bu,
+                "namespace": bu,
+                "building": bldg_id,
+                "rack": rack_id,
+                "u_pos": u_pos,
+            }
+        )
+        nodes_out.append(
+            {
+                "id": n.id,
+                "kind": n.kind,
+                "substrate": n.substrate,
+                "labels": labels,
+            }
+        )
+
+    edges_out = [e.to_dict() for e in graph.edges]
+
+    findings_index: list[dict] = []
+    for f in report.get("observed_undeclared", []):
+        obs = (f.get("observations") or [{}])[0]
+        findings_index.append(
+            {
+                "type": "observed_undeclared",
+                "source": f["source"],
+                "target": f["target"],
+                "severity": "high",
+                "flow_count": int(obs.get("flow_count", 1)),
+                "note": f"Observed package/dependency in {descriptor.estate_id} not in declared.json",
+            }
+        )
+    for f in report.get("declared_unobserved", []):
+        findings_index.append(
+            {
+                "type": "declared_unobserved",
+                "source": f["source"],
+                "target": f["target"],
+                "severity": "low",
+                "flow_count": 0,
+                "note": f"Declared in {descriptor.estate_id} but not observed in SBOM/telemetry",
+            }
+        )
+
+    graph_dict = graph.to_dict()
+    graph_dict["nodes"] = nodes_out
+    graph_dict["edges"] = edges_out
+
+    declared_services = [
+        {
+            "service_id": n["id"],
+            "kind": n["kind"],
+            "substrate": n["substrate"],
+            "labels": n["labels"],
+            "allowed_egress_services": sorted(declared.targets_of(n["id"])),
+        }
+        for n in nodes_out
+    ]
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    return EstateBundle(
+        preset=f"estate:{descriptor.estate_id}",
+        seed=0,
+        scenarios={},
+        issued_at=now,
+        graph=graph_dict,
+        declared={"services": declared_services, "endpoints": dict(declared.ip_to_service)},
+        findings_index=findings_index,
+        generation_ms=elapsed_ms,
+    )
