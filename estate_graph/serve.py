@@ -1697,18 +1697,25 @@ def make_handler(
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             for k, v in extra_headers or []:
-                self.send_header(k, v)
+                safe_k = str(k).replace("\r", "").replace("\n", "")
+                safe_v = str(v).replace("\r", "").replace("\n", "")
+                self.send_header(safe_k, safe_v)
             self.end_headers()
             self.wfile.write(body)
 
         def _redirect(
             self, location: str, extra_headers: list[tuple[str, str]] | None = None
         ) -> None:
+            safe_loc = str(location).replace("\r", "").replace("\n", "")
+            if not safe_loc.startswith("/") or safe_loc.startswith("//"):
+                safe_loc = "/"
             self.send_response(HTTPStatus.FOUND)
-            self.send_header("Location", location)
+            self.send_header("Location", safe_loc)
             self.send_header("Cache-Control", "no-cache")
             for k, v in extra_headers or []:
-                self.send_header(k, v)
+                safe_k = str(k).replace("\r", "").replace("\n", "")
+                safe_v = str(v).replace("\r", "").replace("\n", "")
+                self.send_header(safe_k, safe_v)
             self.end_headers()
 
         def _send_json(
